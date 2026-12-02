@@ -35,10 +35,14 @@ async function upload(form, kind) {
   const fd = new FormData(); const file = form.file.files[0];
   if (!file) return;
   fd.append("file", file); fd.append("kind", kind); fd.append("meta", JSON.stringify(formMeta(form)));
-  const btn = $("button[type=submit]", form); btn.disabled = true; btn.textContent = "上传中…";
-  try { const r = await api("/api/videos", { method: "POST", body: fd }); form.reset(); return r.id; }
-  catch (e) { alert("上传失败：" + e.message); }
-  finally { btn.disabled = false; btn.textContent = kind === "query" ? "上传并分析" : "上传入库"; }
+  const btn = $("button[type=submit]", form); UI.busy(btn, true, "上传中…");
+  try {
+    const r = await api("/api/videos", { method: "POST", body: fd }); form.reset();
+    UI.toast(kind === "query" ? "已开始姿态估计和分析，完成后自动显示结果" : "示范视频已入库，正在切分挥拍", { type: "success", title: `已上传 ${file.name}` });
+    return r.id;
+  }
+  catch (e) { UI.toast(e.message, { type: "error", title: "上传失败" }); }
+  finally { UI.busy(btn, false); }
 }
 $("#form-query").onsubmit = async (e) => { e.preventDefault(); const id = await upload(e.target, "query"); if (id) { await refreshQueries(); openAnalysis(id); } };
 $("#form-ref").onsubmit = async (e) => { e.preventDefault(); const id = await upload(e.target, "reference"); if (id) refreshLibrary(); };
@@ -86,19 +90,24 @@ async function poll() {
 
 // ------------------------------------------------------------------ analysis view
 let AN = null;   // state of the open analysis
+const SKELETON = `<div class="skel-wrap" aria-busy="true"><div class="skel" style="height:26px;width:45%"></div><div class="skel" style="height:14px;width:70%"></div>
+  <div class="skel-row"><div class="skel" style="aspect-ratio:16/10"></div><div class="skel" style="aspect-ratio:16/10"></div></div>
+  <div class="skel" style="height:44px"></div><div class="skel" style="height:160px"></div></div>`;
 async function openAnalysis(id) {
   currentId = id;
   $$("#query-list li").forEach((li) => li.classList.toggle("sel", li.dataset.id === id));
-  const v = await api(`/api/videos/${id}`);
   const root = $("#analysis-view");
+  if (!AN || AN.video?.id !== id) root.innerHTML = SKELETON;
+  const v = await api(`/api/videos/${id}`);
   root.innerHTML = ""; root.appendChild($("#tpl-analysis").content.cloneNode(true));
   $(".an-title", root).textContent = v.filename;
   AN = { video: v, root };
   $(".btn-delete", root).onclick = async () => {
-    if (!confirm("永久删除该视频、转码文件、姿态缓存和全部分析结果？此操作不可撤销。")) return;
+    if (!await UI.confirm({ title: "删除这个视频？", message: `「${v.filename}」的原视频、转码文件、姿态缓存和全部分析结果都会被永久删除，不可撤销。`, ok: "永久删除", danger: true })) return;
     await api(`/api/videos/${id}`, { method: "DELETE" }); currentId = null; root.innerHTML = `<p class="empty">已删除。</p>`; refreshQueries();
+    UI.toast(`已删除 ${v.filename}`, "success");
   };
-  $(".btn-reanalyse", root).onclick = async () => { await api(`/api/videos/${id}/reanalyse`, { method: "POST" }); poll(); };
+  $(".btn-reanalyse", root).onclick = async () => { await api(`/api/videos/${id}/reanalyse`, { method: "POST" }); UI.toast("已提交重新分析", "info"); poll(); };
   $(".btn-annotate", root).onclick = (e) => annotateVideo(id, e.currentTarget);
   if (v.status !== "done" || !v.analysis) {
     $(".status-line", root).innerHTML = statusBadge(v) + (v.error ? " " + esc(v.error) : " 处理中，完成后自动显示…");
@@ -135,12 +144,15 @@ async function annotateVideo(id, btn) {
     }
     if (j.state !== "done") throw new Error(j.error || "失败");
     location.href = `annotate.html?key=${encodeURIComponent(j.key)}`;
-  } catch (e) { alert(`无法打开标注：${e.message}`); btn.textContent = old; btn.disabled = false; }
+  } catch (e) { UI.toast(e.message, { type: "error", title: "无法打开标注" }); btn.textContent = old; btn.disabled = false; }
 }
 
 async function selectSwing(i) {
   const a = AN.video.analysis; const sw = a.swings.find((s) => s.index === i);
   AN.sw = sw; AN.ref = null;
+  const body = $(".an-body", AN.root);
+  if (AN.shown) { body.classList.remove("swap"); void body.offsetWidth; body.classList.add("swap"); }
+  AN.shown = true;
   $$(".swing-tabs button", AN.root).forEach((b) => b.classList.toggle("active", +b.dataset.i === i));
   // the right-hand player shows the most similar professional swing when there is one
   const pn = sw.pro?.nearest;
@@ -156,9 +168,9 @@ async function selectSwing(i) {
       + `<br>库内标注：<b>${esc(ACTION(rd.ref.action))}</b> <a href="#" class="ref-wrong">标注不对？排除这条并重新分析</a>`;
     $(".ref-wrong", AN.root).onclick = async (e) => {
       e.preventDefault();
-      if (!confirm(`把这条参考（${rd.video.meta?.player || ""} #${rd.ref.swing_index + 1}，库内标为「${ACTION(rd.ref.action)}」）从参考库停用？\n之后的匹配不会再用它，可在“参考库”页重新启用。`)) return;
+      if (!await UI.confirm({ title: "停用这条参考？", message: `${rd.video.meta?.player || ""} #${rd.ref.swing_index + 1}，库内标为「${ACTION(rd.ref.action)}」。\n之后的匹配不会再用它，可在“参考库”页重新启用。`, ok: "停用并重新分析" })) return;
       await jpatch(`/api/references/${rd.ref.id}`, { enabled: false });
-      await api(`/api/videos/${AN.video.id}/reanalyse`, { method: "POST" }); poll();
+      await api(`/api/videos/${AN.video.id}/reanalyse`, { method: "POST" }); UI.toast("已停用该参考，正在重新分析", "success"); poll();
     };
   } else {
     useRefSource(null, null);
@@ -379,7 +391,7 @@ function renderActionPick() {
     $$("button", el).forEach((x) => x.disabled = true);
     try {
       await jpatch(`/api/videos/${AN.video.id}`, { action_overrides: { ...(m.action_overrides || {}), [sw.index]: b.dataset.a } });
-    } catch (e) { alert("提交失败：" + e.message); $$("button", el).forEach((x) => x.disabled = false); return; }
+    } catch (e) { UI.toast(e.message, { type: "error", title: "提交失败" }); $$("button", el).forEach((x) => x.disabled = false); return; }
     reselect = { id: AN.video.id, i: sw.index };
     AN.video.status = "queued"; poll();
     $(".status-line", AN.root).innerHTML = `<span class="badge info">已按「${esc(META.actions[b.dataset.a])}」重新分析挥拍 #${sw.index + 1}…</span>`;
@@ -405,6 +417,8 @@ function renderCorrect() {
     const vv = $(".c-view", R).value; body.view_override = vv ? { view: vv, facing: $(".c-facing", R).value } : {};
     const ts = $(".c-ts", R).value; body.time_scale = ts === "unknown" ? "unknown" : parseFloat(ts);
     await jpatch(`/api/videos/${AN.video.id}`, body);
+    reselect = { id: AN.video.id, i: sw.index };
+    UI.toast("纠正已保存，正在重新分析", "success");
     AN.video.status = "queued"; poll();
     $(".status-line", R).innerHTML = `<span class="badge info">已提交纠正，重新分析中…</span>`;
   };
@@ -540,8 +554,10 @@ function renderRefVideos(vs) {
   $("#ref-video-list").innerHTML = vs.map((v) => videoLi(v, false)).join("") || `<li class="empty">暂无</li>`;
   $$("#ref-video-list li[data-id]").forEach((li) => li.onclick = async () => {
     const v = vs.find((x) => x.id === li.dataset.id);
-    if (v.status === "failed") return alert(v.error);
-    if (confirm(`删除示范视频「${v.filename}」及其全部参考条目？\n（取消 = 不删除）`)) { await api(`/api/videos/${v.id}`, { method: "DELETE" }); refreshLibrary(); }
+    if (v.status === "failed") return UI.toast(v.error, { type: "error", title: "处理失败" });
+    if (await UI.confirm({ title: "删除示范视频？", message: `「${v.filename}」及其全部参考条目会被删除。`, ok: "删除", danger: true })) {
+      await api(`/api/videos/${v.id}`, { method: "DELETE" }); refreshLibrary(); UI.toast(`已删除 ${v.filename}`, "success");
+    }
   });
 }
 async function refreshLibrary() { renderRefVideos(await api("/api/videos?kind=reference")); refreshRefTable(); }
@@ -562,10 +578,18 @@ async function refreshRefTable() {
     const id = tr.dataset.id;
     $$("[data-f]", tr).forEach((el) => el.onchange = async () => {
       const f = el.dataset.f; let val = el.type === "checkbox" ? el.checked : el.value; const body = { [f]: val };
-      if (f === "review_status" && val === "coach_reviewed") { const who = prompt("审核教练姓名（必填）："); if (!who) { refreshRefTable(); return; } body.reviewer = who; }
-      try { await jpatch(`/api/references/${id}`, body); } catch (e) { alert(e.message); refreshRefTable(); }
+      if (f === "review_status" && val === "coach_reviewed") {
+        const who = await UI.prompt({ title: "教练审核", message: "标为“教练已审核”需要填写审核教练姓名。", placeholder: "审核教练姓名", ok: "确认", required: true });
+        if (!who) { refreshRefTable(); return; } body.reviewer = who;
+      }
+      try { await jpatch(`/api/references/${id}`, body); UI.toast("已保存", { type: "success", duration: 1800 }); }
+      catch (e) { UI.toast(e.message, { type: "error", title: "保存失败" }); refreshRefTable(); }
     });
-    $(".del", tr).onclick = async () => { if (confirm("从参考库移除该条目？（源视频保留）")) { await api(`/api/references/${id}`, { method: "DELETE" }); refreshRefTable(); } };
+    $(".del", tr).onclick = async () => {
+      if (await UI.confirm({ title: "移除这条参考？", message: "只从参考库移除该条目，源视频保留。", ok: "移除", danger: true })) {
+        await api(`/api/references/${id}`, { method: "DELETE" }); refreshRefTable(); UI.toast("已移除", "success");
+      }
+    };
     $(".prev", tr).onclick = (e) => { e.preventDefault(); previewRef(id); };
   });
 }
@@ -607,3 +631,4 @@ function renderAbout() {
   if (deep) openAnalysis(deep).catch(() => {});
   poll();
 })();
+window.addEventListener("themechange", () => { if (AN?.sw && $(".curves", AN.root)) plotCurve(); });

@@ -14,13 +14,13 @@
   .vlist li.active { border-color: var(--accent); background: var(--accent-soft); }
   .vlist .nm { font-weight: 600; font-size: 13px; word-break: break-all; }
   .vlist .st { font-size: 12px; color: var(--muted); }
-  .player-box { position: relative; background: #000; border-radius: 10px; overflow: hidden; }
+  .player-box { position: relative; background: #050806; border-radius: 14px; box-shadow: 0 0 0 1px var(--line), var(--shadow); overflow: hidden; }
   .player-box video { width: 100%; max-height: 62vh; display: block; object-fit: contain; }
   .fdisp { position: absolute; left: 8px; top: 8px; background: rgba(0,0,0,.65); color: #fff; font: 600 13px/1.3 ui-monospace, monospace;
     padding: 4px 8px; border-radius: 6px; }
   .ctrl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
   .ctrl button { min-width: 44px; }
-  .tl { position: relative; height: 34px; background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; margin: 6px 0 12px; }
+  .tl { position: relative; height: 34px; background: var(--sunken); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; margin: 6px 0 12px; }
   .tl .cur { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--fg); }
   .tl .ev { position: absolute; top: 4px; bottom: 4px; width: 4px; margin-left: -2px; border-radius: 2px; }
   .tl .range { position: absolute; top: 0; bottom: 0; background: var(--accent-soft); }
@@ -39,7 +39,7 @@
   .imp { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
   .imp input[type=text], .imp input[type=number] { width: 100%; }
   .imp .row { display: flex; gap: 6px; } .imp .row > * { flex: 1; min-width: 0; }
-  .imp fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+  .imp fieldset { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 12px; background: var(--sunken); margin: 0; display: flex; flex-direction: column; gap: 6px; }
   .imp legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
   .jobst { font-size: 12px; color: var(--muted); white-space: pre-wrap; }
   .jobst.err { color: #c0392b; }
@@ -69,7 +69,7 @@
       <details class="panel" id="imp-panel"><summary>导入视频</summary>
         <div class="imp">
           <fieldset><legend>本地视频</legend>
-            <input id="imp-file" type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.avi,.mkv">
+            <input id="imp-file" type="file" data-drop-label="导入本地视频" accept="video/*,.mp4,.mov,.m4v,.webm,.avi,.mkv">
             <button id="imp-upload">上传并转换</button>
           </fieldset>
           <fieldset><legend>YouTube 链接（单个公开视频）</legend>
@@ -124,6 +124,7 @@
     </div>
   </div>
 </main>
+<script src="ui.js"></script>
 <script src="annotate.js"></script>
 </body>
 </html>

@@ -35,7 +35,7 @@ async function refreshList() {
 async function openVideo(key) {
   if (ST.dirty) await save();
   const me = annotator();
-  if (!me) { alert("请先在左上角填写标注人（字母/数字）"); $("#annotator").focus(); return; }
+  if (!me) { UI.toast("请先在左上角填写标注人（字母/数字）", "warn"); $("#annotator").focus(); return; }
   const d = await api(`/api/annot/video?key=${encodeURIComponent(key)}`);
   ST.key = key; ST.fps = d.probe.fps || 30; ST.nFrames = d.probe.n_frames || Math.round(d.probe.duration * ST.fps);
   const mine = d.labels.annotations?.[me] || {};
@@ -202,15 +202,16 @@ $("#tl-sys").onclick = (e) => {
 // ---- delete an imported video (and everything derived from it)
 $("#del-video").onclick = async () => {
   if (!ST.key) return;
-  if (!confirm(`永久删除视频「${ST.key}」及转换产生的文件？此操作不可撤销。`)) return;
-  const labels = confirm("同时删除这个视频的标注 JSON（所有标注人）？\n确定 = 删除，取消 = 保留标注");
-  const appv = ST.linked ? confirm("同时删除对应的系统分析（分析页里的这条视频、姿态缓存和分析结果）？\n确定 = 删除，取消 = 保留") : false;
+  if (!await UI.confirm({ title: "删除这个视频？", message: `「${ST.key}」及转换产生的文件会被永久删除，不可撤销。`, ok: "永久删除", danger: true })) return;
+  const labels = await UI.confirm({ title: "标注也一起删除吗？", message: "这个视频的标注 JSON（所有标注人）。", ok: "删除标注", cancel: "保留标注", danger: true });
+  const appv = ST.linked ? await UI.confirm({ title: "系统分析也一起删除吗？", message: "分析页里的这条视频、姿态缓存和分析结果。", ok: "删除分析", cancel: "保留分析", danger: true }) : false;
   try {
     await api(`/api/annot/video?key=${encodeURIComponent(ST.key)}&labels=${labels}&app_video=${appv}`, { method: "DELETE" });
     ST.key = null; ST.dirty = false; $("#work").style.display = "none";
     try { history.replaceState(null, "", location.pathname); } catch (_) { /* ignore */ }
     refreshList();
-  } catch (e) { alert(`删除失败：${e.message}`); }
+    UI.toast("视频已删除", "success");
+  } catch (e) { UI.toast(e.message, { type: "error", title: "删除失败" }); }
 };
 
 // ---- import: local upload or one YouTube link -> CFR copy in data/raw/annotate/<name>/ (+ optional analysis)
@@ -221,31 +222,32 @@ async function followJob(j) {
     await new Promise((r) => setTimeout(r, 1000));
     j = await api(`/api/annot/jobs/${j.id}`);
   }
-  if (j.state !== "done") { el.classList.add("err"); el.textContent = `导入失败：${j.error || ""}`; return; }
+  if (j.state !== "done") { el.classList.add("err"); el.textContent = `导入失败：${j.error || ""}`; UI.toast(j.error || "", { type: "error", title: "导入失败" }); return; }
+  UI.toast(j.video_id ? "系统分析已排队，可以先开始标注" : j.key, { type: "success", title: "导入完成" });
   el.textContent = `已导入 ${j.key}${j.video_id ? "，系统分析已排队（可以先开始标注）" : ""}`;
   await refreshList();
   openVideo(j.key);
 }
-function importBusy(b) { $("#imp-upload").disabled = b; $("#imp-yt").disabled = b; }
+function importBusy(b, btn) { $("#imp-upload").disabled = b; $("#imp-yt").disabled = b; if (btn) UI.busy(btn, b); }
 $("#imp-upload").onclick = async () => {
   const f = $("#imp-file").files[0];
-  if (!f) { alert("先选择一个视频文件"); return; }
+  if (!f) { UI.toast("先选择或拖入一个视频文件", "warn"); return; }
   const fd = new FormData(); fd.append("file", f); fd.append("analyse", $("#imp-analyse").checked);
-  importBusy(true); $("#jobst").classList.remove("err"); $("#jobst").textContent = `上传 ${f.name}…`;
-  try { await followJob(await api("/api/annot/import/upload", { method: "POST", body: fd })); }
-  catch (e) { $("#jobst").classList.add("err"); $("#jobst").textContent = `导入失败：${e.message}`; }
-  finally { importBusy(false); }
+  importBusy(true, $("#imp-upload")); $("#jobst").classList.remove("err"); $("#jobst").textContent = `上传 ${f.name}…`;
+  try { await followJob(await api("/api/annot/import/upload", { method: "POST", body: fd })); $("#imp-file").value = ""; $("#imp-file")._dzPaint?.(); }
+  catch (e) { $("#jobst").classList.add("err"); $("#jobst").textContent = `导入失败：${e.message}`; UI.toast(e.message, { type: "error", title: "导入失败" }); }
+  finally { importBusy(false, $("#imp-upload")); }
 };
 $("#imp-yt").onclick = async () => {
   const url = $("#imp-url").value.trim();
-  if (!url) { alert("先粘贴 YouTube 链接"); return; }
+  if (!url) { UI.toast("先粘贴 YouTube 链接", "warn"); $("#imp-url").focus(); return; }
   const num = (s) => ($(s).value === "" ? null : +$(s).value);
-  importBusy(true); $("#jobst").classList.remove("err"); $("#jobst").textContent = "提交下载…";
+  importBusy(true, $("#imp-yt")); $("#jobst").classList.remove("err"); $("#jobst").textContent = "提交下载…";
   try {
     await followJob(await api("/api/annot/import/youtube", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, start: num("#imp-start"), end: num("#imp-end"), analyse: $("#imp-analyse").checked }) }));
-  } catch (e) { $("#jobst").classList.add("err"); $("#jobst").textContent = `导入失败：${e.message}`; }
-  finally { importBusy(false); }
+  } catch (e) { $("#jobst").classList.add("err"); $("#jobst").textContent = `导入失败：${e.message}`; UI.toast(e.message, { type: "error", title: "导入失败" }); }
+  finally { importBusy(false, $("#imp-yt")); }
 };
 
 refreshList().then(() => {

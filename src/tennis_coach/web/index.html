@@ -24,7 +24,7 @@
     <div class="card narrow">
       <h2>上传待分析视频</h2>
       <form id="form-query">
-        <label>视频文件 <input type="file" name="file" accept="video/*" required></label>
+        <label>视频文件 <input type="file" name="file" accept="video/*" required data-drop-label="上传待分析视频"></label>
         <label>持拍手 <select name="hand"><option value="">自动识别</option><option value="right">右手</option><option value="left">左手</option></select></label>
         <label>播放速度 <select name="time_scale">
           <option value="1">正常速度（实时）</option><option value="0.5">2× 慢动作</option><option value="0.25">4× 慢动作</option>
@@ -49,7 +49,7 @@
     <div class="card narrow">
       <h2>上传示范视频（建立参考）</h2>
       <form id="form-ref">
-        <label>视频文件 <input type="file" name="file" accept="video/*" required></label>
+        <label>视频文件 <input type="file" name="file" accept="video/*" required data-drop-label="上传示范视频"></label>
         <label>动作类型 <select name="action"><option value="">自动识别（建议手动指定）</option></select></label>
         <label>持拍手 <select name="hand"><option value="">自动识别</option><option value="right">右手</option><option value="left">左手</option></select></label>
         <label>播放速度 <select name="time_scale">
@@ -124,6 +124,7 @@
   </div>
 </template>
 
+<script src="ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
