@@ -39,6 +39,83 @@ def _add_video_time(obj, scale: float):
             _add_video_time(v, scale)
 
 
+OVERHEAD_HIT = 0.25    # wrist above the nose (torso lengths) for an overhead hit, as in serve_pattern
+PAUSE_S, PAUSE_FRAC = 0.15, 0.25   # hold before the wrist goes overhead: >= 0.15 s below 25 % of the first peak
+
+
+def shift_to_overhead_swing(P, t, windows, fps_p, shot, look_s: float = 2.0):
+    """Amateur serves: lifting racket and ball together into the start position can be *faster* than the hit
+    itself. Peaks closer than detect_swings' min gap collapse into the faster one, so the window would sit on the
+    preparation and the real hit (and with it the hand, the contact and every serve metric) would be lost.
+
+    The window is moved to a later local speed peak (within ``look_s``, before the next window) only when
+      * its own peak is not overhead and is a lift (faster wrist moving mainly upwards),
+      * the later peak is overhead (either wrist more than OVERHEAD_HIT above the nose in the 0.6 s before it),
+      * the wrists held still (trophy position) between the lift and going overhead.
+    The preparation stays inside the window. Checked against THETIS + pro library + real clips (REPORT 8h)."""
+    from dataclasses import replace
+
+    from scipy.signal import find_peaks
+
+    from .swing import POST_WINDOW, PRE_WINDOW, nanfill, serve_pattern, speed
+    if not windows:
+        return windows
+    sl, sr = nanfill(speed(P[:, L_WRI], t)), nanfill(speed(P[:, R_WRI], t))
+    s = np.maximum(sl, sr)
+    s[shot_boundary_mask(shot, len(t))] = 0
+    cand, _ = find_peaks(s, distance=max(1, int(0.2 * fps_p)))
+
+    def overhead(w) -> float:
+        return max(serve_pattern(P, t, w, R_WRI, L_WRI)[2], serve_pattern(P, t, w, L_WRI, R_WRI)[2])
+
+    above = np.fmax(P[:, L_WRI, 1], P[:, R_WRI, 1]) - P[:, 0, 1] > OVERHEAD_HIT
+    pause_n = max(2, int(np.ceil(PAUSE_S * fps_p)))
+
+    def paused_before_overhead(w, c) -> bool:
+        """Serve: lift -> hold (trophy) -> wrist goes overhead -> hit. A groundstroke's finish also brings the wrist
+        over the head, but straight out of the fast swing with no hold in between (THETIS backhands, pro swings)."""
+        up = np.where(above[w.i_peak + 1:c + 1])[0]
+        if not len(up):
+            return False
+        slow = s[w.i_peak + 1:w.i_peak + 1 + up[0]] < PAUSE_FRAC * w.peak_speed
+        run = best = 0
+        for x in slow:
+            run = run + 1 if x else 0
+            best = max(best, run)
+        return best >= pause_n
+
+    def lifting(w) -> bool:
+        """The first peak is a lift: the faster wrist moves mainly upwards (mean over +-0.1 s). Groundstrokes and
+        their recoveries are mainly horizontal / downwards in the same situations (pro library check)."""
+        j = R_WRI if w.wrist == "right" else L_WRI
+        a, b = max(0, w.i_peak - int(0.1 * fps_p)), min(len(t), w.i_peak + int(0.1 * fps_p) + 1)
+        vx, vy = np.nanmean(np.gradient(P[:, j], t, axis=0)[a:b], axis=0)
+        return bool(vy > 0 and vy >= 2 * abs(vx) and vy >= 0.5 * w.peak_speed)
+
+    out = list(windows)
+    for k, w in enumerate(windows):
+        if overhead(w) > OVERHEAD_HIT or not lifting(w):
+            continue
+        nxt = windows[k + 1].i_peak if k + 1 < len(windows) else len(t)
+        hi = min(nxt, w.i_peak + int(look_s * fps_p) + 1)
+        for c in cand[(cand > w.i_peak) & (cand < hi)]:
+            if s[c] < 0.5 * w.peak_speed or (shot is not None and shot[c] != shot[w.i_peak]):
+                continue
+            i1 = int(min(len(t) - 1, c + POST_WINDOW * fps_p))
+            if k + 1 < len(windows):
+                i1 = min(i1, (windows[k + 1].i_peak + c) // 2)
+            if shot is not None:
+                i1 = min(i1, int(np.where(shot == shot[c])[0].max()))
+            i0 = max(w.i0, int(c - PRE_WINDOW * fps_p))
+            moved = replace(w, i0=i0, i_peak=int(c), i1=i1, t0=float(t[i0]), t_peak=float(t[c]), t1=float(t[i1]),
+                            peak_speed=float(s[c]), wrist="left" if sl[c] > sr[c] else "right",
+                            truncated_start=(c - i0) < 0.6 * fps_p, truncated_end=(i1 - c) < 0.3 * fps_p)
+            if overhead(moved) > OVERHEAD_HIT and paused_before_overhead(w, c):
+                out[k] = moved
+                break
+    return out
+
+
 def merge_serve_preparation(P, t, windows, fps_p, shot):
     """A serve's preparation (racket swing-down and lift into the trophy position) can form its own wrist
     speed peak. If a swing shows the overhead serve pattern (either hand assignment), swallow earlier peaks
@@ -117,6 +194,7 @@ def analyse_video(video_path: str, hand_override: str | None = None, view_overri
     t = (cs.t - cs.t[0]) * ts_used
     windows = detect_swings(P, t, shot=shot if n_shots > 1 else None)
     fps_p = 1.0 / float(np.median(np.diff(t)))
+    windows = shift_to_overhead_swing(P, t, windows, fps_p, shot)
     windows = merge_serve_preparation(P, t, windows, fps_p, shot)
 
     def ready_frames(w):

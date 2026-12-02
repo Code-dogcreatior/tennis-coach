@@ -293,3 +293,43 @@ def test_labels_one_file_per_annotator_and_legacy_files_are_split(tmp_path, monk
     lab = A.load_labels(key)
     assert lab["annotations"]["a"]["events"] == [{"frame": 1}] and lab["annotations"]["b"]["events"] == [{"frame": 5}]
     assert lab["probe"] == {"fps": 30} and "eval_real/v/v__x.mp4" in A.labelled_videos()
+
+
+def test_serve_window_moves_from_fast_preparation_to_overhead_hit():
+    """Amateur serve: lifting racket + ball into position is faster than the hit itself; the swing window must
+    end up on the overhead hit, not on the preparation."""
+    import numpy as np
+    from tennis_coach.analysis import OVERHEAD_HIT, shift_to_overhead_swing
+    from tennis_coach.skeleton import NOSE, R_WRI
+    from tennis_coach.swing import detect_swings, serve_pattern
+    fps = 30.0
+    t = np.arange(0, 3.5, 1 / fps)
+    P = np.zeros((len(t), 17, 2))
+    P[:, NOSE, 1] = 1.4                                            # body space, y up
+    y = np.interp(t, [0, 0.8, 1.0, 1.2, 1.6, 1.75, 2.05, 3.5], [0, 0, 1.4, 1.4, 2.0, 2.0, 0, 0])
+    P[:, R_WRI, 1] = y                                             # lift (fast) ... raise ... hit down (slower)
+    w = detect_swings(P, t)
+    assert len(w) == 1 and t[w[0].i_peak] < 1.0                    # collapsed onto the preparation
+    (m,) = shift_to_overhead_swing(P, t, w, fps, None)
+    assert 1.7 < t[m.i_peak] < 2.1 and m.i0 <= w[0].i_peak         # moved to the hit, preparation kept in window
+    assert serve_pattern(P, t, m, R_WRI, 9)[2] > OVERHEAD_HIT
+    # a groundstroke (no overhead peak afterwards) is left alone
+    P2 = P.copy(); P2[:, R_WRI, 1] = np.minimum(y, 1.4)
+    w2 = detect_swings(P2, t)
+    assert shift_to_overhead_swing(P2, t, w2, fps, None) == w2
+
+
+def test_groundstroke_followed_by_raised_racket_is_not_moved():
+    """Horizontal swing, a pause, then the arm goes over the head (e.g. waving): the swing stays where it is."""
+    import numpy as np
+    from tennis_coach.analysis import shift_to_overhead_swing
+    from tennis_coach.skeleton import NOSE, R_WRI
+    from tennis_coach.swing import detect_swings
+    fps = 30.0
+    t = np.arange(0, 3.5, 1 / fps)
+    P = np.zeros((len(t), 17, 2))
+    P[:, NOSE, 1] = 1.4
+    P[:, R_WRI, 0] = np.interp(t, [0, 0.8, 1.0, 3.5], [-1.0, -1.0, 1.0, 1.0])        # fast horizontal swing
+    P[:, R_WRI, 1] = np.interp(t, [0, 1.2, 1.6, 1.75, 2.05, 3.5], [0, 0, 2.0, 2.0, 0, 0])
+    w = detect_swings(P, t)
+    assert shift_to_overhead_swing(P, t, w, fps, None) == w
