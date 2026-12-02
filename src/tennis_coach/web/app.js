@@ -112,11 +112,15 @@ async function openAnalysis(id) {
   AN.vu = vu; AN.vrEl = $(".v-ref", root); AN.vr = AN.vrEl; AN.cu = $(".c-user", root); AN.cr = $(".c-ref", root);
   const tabs = $(".swing-tabs", root);
   if (!a.swings.length) { tabs.innerHTML = `<span class="empty">未检测到挥拍。</span>`; renderQuality(a, null); return; }
-  tabs.innerHTML = a.swings.map((s) => `<button data-i="${s.index}">#${s.index + 1} ${esc(ACTION(s.action))} @${fmt(s.window.tv_peak, 1)}s</button>`).join("");
+  tabs.innerHTML = a.swings.map((s) => `<button data-i="${s.index}" class="${s.action === "unknown" ? "unknown" : ""}">#${s.index + 1} ${esc(ACTION(s.action))} @${fmt(s.window.tv_peak, 1)}s</button>`).join("");
   $$("button", tabs).forEach((b) => b.onclick = () => selectSwing(+b.dataset.i));
   setupPlayback();
-  selectSwing(a.primary_swing ?? a.swings[0].index);
+  // after a re-analysis triggered from a swing, come back to that swing
+  const keep = reselect && reselect.id === id && a.swings.some((s) => s.index === reselect.i) ? reselect.i : null;
+  reselect = null;
+  selectSwing(keep ?? a.primary_swing ?? a.swings[0].index);
 }
+let reselect = null;   // {id, i}: swing to open once the re-analysis of video id is done
 
 // annotation copy (constant frame rate, first frame at 0 s) of this video, then open it on the annotation page,
 // where the system's swings are shown as hints on the timeline
@@ -161,7 +165,7 @@ async function selectSwing(i) {
     $(".ref-title", AN.root).textContent = "参考：无（" + (sw.match?.message || "未匹配") + "）";
   }
   AN.vu.currentTime = sw.analysed_range_v ? Math.max(0, sw.analysed_range_v[0] - 0.3) : sw.window.tv0;
-  buildMapping(); renderTimeline(); renderPro(); renderRecog(); renderCorrect(); renderFeedback(); renderMetrics(); renderCurves(); renderQuality(a, sw);
+  buildMapping(); renderTimeline(); renderPro(); renderRecog(); renderActionPick(); renderCorrect(); renderFeedback(); renderMetrics(); renderCurves(); renderQuality(a, sw);
   drawFrame();
 }
 
@@ -357,6 +361,29 @@ function renderRecog() {
     <div><b>持拍手：${h.hand === "left" ? "左手" : "右手"}</b> ${h.source === "user" ? `<span class="badge info">用户指定</span>` : confB(h.confidence)}
       ${h.source === "default_right_unverified" ? `<span class="badge bad">无法判断，暂按右手处理，请纠正</span>` : ""}</div>${evidList([h.evidence])}
     ${sw.match ? `<div><b>匹配依据</b></div><div class="evid">${esc(sw.match.message)}</div>` : ""}`;
+}
+// The system could not tell which stroke this swing is: the user names it and the swing is analysed as that stroke
+// (stored as a per-swing override, like the action in the correction panel; recorded in the correction log).
+function renderActionPick() {
+  const el = $(".action-pick", AN.root), sw = AN.sw, m = AN.video.meta || {};
+  const overridden = (m.action_overrides || {})[sw.index] != null;
+  if (sw.action !== "unknown" || overridden) { el.hidden = true; el.innerHTML = ""; return; }
+  const notStroke = !!(sw.classification.scores || {}).non_stroke;
+  el.hidden = false;
+  el.innerHTML = `<div class="ap-head">挥拍 #${sw.index + 1} 没能自动识别动作类型</div>
+    <div class="hint">${notStroke ? "系统判断这可能不是挥拍（例如弯腰捡球），依据见下方“识别结果”。如果确实是挥拍，" : "依据见下方“识别结果”。如果你知道这是什么动作，"}选一个后会按该动作重新分析（姿态已缓存，几秒即可）；之后可在“人工纠错”里改回“自动”。</div>
+    <div class="ap-btns">${Object.entries(META.actions).filter(([k]) => k !== "unknown")
+      .sort(([a], [b]) => (b === "serve") - (a === "serve"))   // serve first: the stroke most often left unrecognised
+      .map(([k, l]) => `<button data-a="${k}">按${esc(l)}分析</button>`).join("")}</div>`;
+  $$("button", el).forEach((b) => b.onclick = async () => {
+    $$("button", el).forEach((x) => x.disabled = true);
+    try {
+      await jpatch(`/api/videos/${AN.video.id}`, { action_overrides: { ...(m.action_overrides || {}), [sw.index]: b.dataset.a } });
+    } catch (e) { alert("提交失败：" + e.message); $$("button", el).forEach((x) => x.disabled = false); return; }
+    reselect = { id: AN.video.id, i: sw.index };
+    AN.video.status = "queued"; poll();
+    $(".status-line", AN.root).innerHTML = `<span class="badge info">已按「${esc(META.actions[b.dataset.a])}」重新分析挥拍 #${sw.index + 1}…</span>`;
+  });
 }
 function renderCorrect() {
   const a = AN.video.analysis, sw = AN.sw, m = AN.video.meta || {};

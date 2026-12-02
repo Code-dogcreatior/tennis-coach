@@ -227,3 +227,10 @@ details.panel > summary small { font-weight: 400; color: var(--muted); font-size
 .pro details > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
 .pro details[open] > summary { margin-bottom: 8px; }
 .pro > p.hint:last-child { margin-bottom: 0; }
+
+/* swing the system could not classify: ask the user which stroke it is */
+.action-pick { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; }
+.action-pick .ap-head { color: var(--warn); font-weight: 600; margin-bottom: 4px; }
+.action-pick .ap-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.action-pick .ap-btns button { background: var(--card); color: var(--fg); border-color: var(--line-strong); }
+.swing-tabs button.unknown:not(.active) { border-style: dashed; color: var(--warn); }
